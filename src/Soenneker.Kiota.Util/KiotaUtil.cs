@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 using Soenneker.Utils.PooledStringBuilders;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,8 +32,7 @@ public sealed class KiotaUtil : IKiotaUtil
         await _directoryUtil.Create(targetDir, cancellationToken: cancellationToken)
                             .NoSync();
 
-        var outputDir = $"src/{libraryName}";
-        string arguments = $"generate -l CSharp -d {QuoteArgument(fixedPath)} -o {QuoteArgument(outputDir)} -c {QuoteArgument(clientName)} -n {QuoteArgument(libraryName)} --ebc --cc";
+        string arguments = BuildArguments(fixedPath, clientName, libraryName);
 
         // Kiota can deadlock while building mutually referenced models in parallel.
         await _processUtil.Start("kiota", targetDir, arguments, waitForExit: true, timeout: TimeSpan.FromMinutes(15),
@@ -84,13 +82,17 @@ public sealed class KiotaUtil : IKiotaUtil
         return true;
     }
 
-    private static string QuoteArgument(string value)
+    private static string BuildArguments(string fixedPath, string clientName, string libraryName)
     {
-        using var result = new PooledStringBuilder(value.Length + 2);
-        result.Append('"');
+        // Both identifiers have already been validated. Only the input path can require escaping.
+        if (!fixedPath.Contains('"') && !fixedPath.EndsWith('\\'))
+            return $"generate -l CSharp -d \"{fixedPath}\" -o \"src/{libraryName}\" -c \"{clientName}\" -n \"{libraryName}\" --ebc --cc";
+
+        using var result = new PooledStringBuilder(fixedPath.Length + clientName.Length + libraryName.Length * 2 + 64);
+        result.Append("generate -l CSharp -d \"");
         var backslashes = 0;
 
-        foreach (char character in value)
+        foreach (char character in fixedPath)
         {
             if (character == '\\')
             {
@@ -113,7 +115,13 @@ public sealed class KiotaUtil : IKiotaUtil
         }
 
         result.Append('\\', backslashes * 2);
-        result.Append('"');
+        result.Append("\" -o \"src/");
+        result.Append(libraryName);
+        result.Append("\" -c \"");
+        result.Append(clientName);
+        result.Append("\" -n \"");
+        result.Append(libraryName);
+        result.Append("\" --ebc --cc");
         return result.ToString();
     }
 }
